@@ -82,6 +82,8 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
 
   RIME_DLL bool NewTransaction();
   RIME_DLL bool RevertRecentTransaction();
+  // Explicit failure rollback is not subject to the user-facing undo timeout.
+  RIME_DLL bool AbortPendingTransaction();
   RIME_DLL bool CommitPendingTransaction();
 
   // Rebuild the in-memory cache from DB.

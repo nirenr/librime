@@ -119,11 +119,19 @@ void CompileUnit::AddOutput(string output) {
 bool CompileDictionary(Dictionary* dict,
                        const path& compiled_schema_path,
                        bool verbose) {
+  return CompileDictionary(dict, compiled_schema_path, "speller/algebra",
+                           verbose);
+}
+
+bool CompileDictionary(Dictionary* dict,
+                       const path& compiled_schema_path,
+                       const string& algebra_path,
+                       bool verbose) {
   DictCompiler dict_compiler(dict);
   if (verbose) {
     dict_compiler.set_options(DictCompiler::kRebuild | DictCompiler::kDump);
   }
-  return dict_compiler.Compile(compiled_schema_path);
+  return dict_compiler.Compile(compiled_schema_path, algebra_path);
 }
 
 uint64_t EstimateCompileMemory(const string& dict_name) {
@@ -141,16 +149,20 @@ uint64_t EstimateCompileMemory(const string& dict_name) {
 CompileUnitResult CreateDictionaryCompileUnit(const string& schema_id,
                                               the<Config> schema_config,
                                               bool verbose,
-                                              CompileUnit* unit) {
+                                              CompileUnit* unit,
+                                              const string& name_space,
+                                              const string& algebra_path) {
   Schema schema(schema_id, schema_config.release());
   string dict_name;
-  if (!schema.config()->GetString("translator/dictionary", &dict_name)) {
+  if (!schema.config()->GetString(name_space + "/dictionary", &dict_name) ||
+      dict_name.empty()) {
     return CompileUnitResult::kTrivial;
   }
   the<Dictionary> dict(
-      Dictionary::Require("dictionary")->Create({&schema, "translator"}));
+      Dictionary::Require("dictionary")->Create({&schema, name_space}));
   if (!dict) {
-    LOG(ERROR) << "Error creating dictionary '" << dict_name << "'.";
+    LOG(ERROR) << "Error creating dictionary '" << dict_name << "' at '"
+               << name_space << "'.";
     return CompileUnitResult::kError;
   }
   the<ResourceResolver> compiled_resolver(
@@ -158,10 +170,15 @@ CompileUnitResult CreateDictionaryCompileUnit(const string& schema_id,
           {"compiled_schema", "", ".schema.yaml"}));
   path compiled_schema_path = compiled_resolver->ResolvePath(schema_id);
   an<Dictionary> dict_to_compile = std::move(dict);
-  CompileUnit new_unit(schema_id, EstimateCompileMemory(dict_name),
-                       [dict_to_compile, compiled_schema_path, verbose]() {
+  const string unit_id = name_space == "translator"
+                             ? schema_id
+                             : schema_id + "::" + name_space;
+  CompileUnit new_unit(unit_id, EstimateCompileMemory(dict_name),
+                       [dict_to_compile, compiled_schema_path, algebra_path,
+                        verbose]() {
                          return CompileDictionary(dict_to_compile.get(),
                                                   compiled_schema_path,
+                                                  algebra_path,
                                                   verbose);
                        });
   // output files this unit may write; files shared by two units must not be

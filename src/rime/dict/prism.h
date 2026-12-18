@@ -90,6 +90,7 @@ class Prism : public MappedFile {
 
   RIME_DLL size_t array_size() const;
   RIME_DLL size_t max_key_length() const;
+  bool has_legacy_header() const { return format_ == 3 || format_ == 4; }
   uint32_t dict_file_checksum() const;
   uint32_t schema_file_checksum() const;
   Darts::DoubleArray& trie() const { return *trie_; }
@@ -98,7 +99,7 @@ class Prism : public MappedFile {
   the<Darts::DoubleArray> trie_;
   prism::Metadata* metadata_ = nullptr;
   prism::SpellingMap* spelling_map_ = nullptr;
-  double format_ = 0.0;
+  int format_ = 0;
 };
 
 }  // namespace rime

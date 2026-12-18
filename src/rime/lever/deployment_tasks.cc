@@ -17,6 +17,7 @@
 #include <rime/resource.h>
 #include <rime/schema.h>
 #include <rime/service.h>
+#include <rime/ticket.h>
 #include <rime/setup.h>
 #include <rime/algo/fs.h>
 #include <rime/algo/utilities.h>
@@ -48,6 +49,10 @@ bool DetectModifications::Run(Deployer*) {
       if (fs::is_directory(p)) {
         for (fs::directory_iterator iter(p), end; iter != end; ++iter) {
           path entry(iter->path());
+          // installation_update rewrites this on app/engine upgrades. It has
+          // no inputs for schema or dictionary compilation.
+          if (entry.filename() == "installation.yaml")
+            continue;
           if (fs::is_regular_file(fs::canonical(entry)) &&
               entry.extension().to_utf8_string() == ".yaml" &&
               entry.filename().to_utf8_string() != "user.yaml") {
@@ -166,6 +171,123 @@ bool InstallationUpdate::Run(Deployer* deployer) {
   return config.SaveToFile(installation_info);
 }
 
+static bool AddSchemaCompileUnits(const string& schema_id,
+                                  the<Config> schema_config,
+                                  bool verbose,
+                                  CompileGraph* graph) {
+  auto schema_component = Config::Require("schema");
+  if (!schema_component || !graph) {
+    return false;
+  }
+  the<Config> secondary_config(schema_component->Create(schema_id));
+  if (!secondary_config) {
+    LOG(ERROR) << "Error loading schema '" << schema_id
+               << "' for secondary dictionaries.";
+    return false;
+  }
+
+  vector<CompileUnit> units;
+  CompileUnit primary_unit;
+  switch (CreateDictionaryCompileUnit(schema_id, std::move(schema_config),
+                                      verbose, &primary_unit)) {
+    case CompileUnitResult::kTrivial:
+      break;
+    case CompileUnitResult::kError:
+      return false;
+    case CompileUnitResult::kCreated:
+      units.push_back(std::move(primary_unit));
+      break;
+  }
+
+  auto translators = secondary_config->GetList("engine/translators");
+  set<string> namespaces = {"translator"};
+  if (translators) {
+    for (const auto& item : *translators) {
+      auto value = As<ConfigValue>(item);
+      if (!value) {
+        continue;
+      }
+      Ticket ticket(nullptr, "translator", value->str());
+      if (ticket.klass != "script_translator" &&
+          ticket.klass != "table_translator" &&
+          ticket.klass != "reverse_lookup_translator") {
+        continue;
+      }
+      if (ticket.klass == "reverse_lookup_translator" &&
+          ticket.name_space == "translator") {
+        ticket.name_space = "reverse_lookup";
+      }
+      if (!namespaces.insert(ticket.name_space).second) {
+        continue;
+      }
+
+      const string algebra_path = ticket.name_space + "/algebra";
+      auto algebra = secondary_config->GetItem(algebra_path);
+      if (!algebra) {
+        continue;
+      }
+      if (!Is<ConfigList>(algebra)) {
+        LOG(ERROR) << "invalid prism rules in schema '" << schema_id << "': '"
+                   << algebra_path << "' must be a list.";
+        return false;
+      }
+
+      the<Config> unit_config(schema_component->Create(schema_id));
+      if (!unit_config) {
+        LOG(ERROR) << "Error loading schema '" << schema_id << "' for '"
+                   << ticket.name_space << "'.";
+        return false;
+      }
+      CompileUnit unit;
+      switch (CreateDictionaryCompileUnit(schema_id, std::move(unit_config),
+                                          verbose, &unit, ticket.name_space,
+                                          algebra_path)) {
+        case CompileUnitResult::kTrivial:
+          continue;
+        case CompileUnitResult::kError:
+          return false;
+        case CompileUnitResult::kCreated:
+          break;
+      }
+      units.push_back(std::move(unit));
+    }
+  }
+  if (units.empty()) {
+    return true;
+  }
+
+  if (units.size() == 1 && units.front().id() == schema_id) {
+    return graph->AddUnit(std::move(units.front()));
+  }
+
+  uint64_t estimated_memory = 0;
+  set<string> outputs;
+  vector<function<bool()>> jobs;
+  for (const auto& unit : units) {
+    estimated_memory = (std::max)(estimated_memory, unit.estimated_memory());
+    outputs.insert(unit.outputs().begin(), unit.outputs().end());
+    jobs.push_back(unit.run());
+  }
+  CompileUnit schema_unit(schema_id, estimated_memory,
+                          [jobs = std::move(jobs)]() {
+        bool success = true;
+        for (const auto& job : jobs) {
+          if (!job())
+            success = false;
+        }
+        return success;
+      });
+  for (const auto& output : outputs) {
+    schema_unit.AddOutput(output);
+  }
+  if (!graph->AddUnit(std::move(schema_unit))) {
+    LOG(ERROR) << "failed to add compile unit for schema '" << schema_id
+               << "'.";
+    return false;
+  }
+  return true;
+}
+
 bool WorkspaceUpdate::Run(Deployer* deployer) {
   LOG(INFO) << "updating workspace.";
   {
@@ -230,22 +352,12 @@ bool WorkspaceUpdate::Run(Deployer* deployer) {
       ++failure;
       return;
     }
-    CompileUnit unit;
-    switch (CreateDictionaryCompileUnit(schema_id, std::move(schema_config),
-                                        false, &unit)) {
-      case CompileUnitResult::kTrivial:
-        ++success;  // not requiring a dictionary
-        return;
-      case CompileUnitResult::kError:
-        ++failure;
-        return;
-      case CompileUnitResult::kCreated:
-        if (!graph.AddUnit(std::move(unit))) {
-          LOG(ERROR) << "failed to add compile unit for schema '" << schema_id
-                     << "'.";
-          ++failure;
-        }
-        return;
+    const size_t unit_count = graph.size();
+    if (!AddSchemaCompileUnits(schema_id, std::move(schema_config), false,
+                               &graph)) {
+      ++failure;
+    } else if (graph.size() == unit_count) {
+      ++success;  // not requiring a dictionary
     }
   };
   for (auto it = schema_list->begin(); it != schema_list->end(); ++it) {
@@ -391,30 +503,15 @@ bool SchemaUpdate::Run(Deployer* deployer) {
   }
   // reload compiled config
   config.reset(Config::Require("schema")->Create(schema_id));
-  string dict_name;
-  if (!config->GetString("translator/dictionary", &dict_name)) {
-    // not requiring a dictionary
-    return true;
-  }
-  LOG(INFO) << "preparing dictionary '" << dict_name << "'.";
   if (!MaybeCreateDirectory(deployer->staging_dir)) {
     return false;
   }
-  CompileUnit unit;
-  switch (CreateDictionaryCompileUnit(schema_id, std::move(config), verbose_,
-                                      &unit)) {
-    case CompileUnitResult::kTrivial:
-      return true;
-    case CompileUnitResult::kError:
-      return false;
-    case CompileUnitResult::kCreated:
-      break;
-  }
   CompileGraph graph;
-  if (!graph.AddUnit(std::move(unit))) {
-    LOG(ERROR) << "failed to add compile unit for schema '" << schema_id
-               << "'.";
+  if (!AddSchemaCompileUnits(schema_id, std::move(config), verbose_, &graph)) {
     return false;
+  }
+  if (graph.size() == 0) {
+    return true;
   }
   CompileScheduler scheduler;
   auto result = scheduler.Run(graph);

@@ -41,7 +41,7 @@ Navigator::Navigator(const Ticket& ticket)
     keymap.Bind({XK_Left, 0}, &Navigator::Rewind);
     keymap.Bind({XK_Left, kControlMask}, &Navigator::LeftBySyllable);
     keymap.Bind({XK_KP_Left, 0}, &Navigator::LeftByChar);
-    keymap.Bind({XK_Right, 0}, &Navigator::Forward);
+    keymap.Bind({XK_Right, 0}, &Navigator::RightByChar);
     keymap.Bind({XK_Right, kControlMask}, &Navigator::RightBySyllable);
     keymap.Bind({XK_KP_Right, 0}, &Navigator::RightByChar);
     keymap.Bind({XK_Home, 0}, &Navigator::Home);
@@ -54,7 +54,7 @@ Navigator::Navigator(const Ticket& ticket)
     keymap.Bind({XK_Up, 0}, &Navigator::Rewind);
     keymap.Bind({XK_Up, kControlMask}, &Navigator::LeftBySyllable);
     keymap.Bind({XK_KP_Up, 0}, &Navigator::LeftByChar);
-    keymap.Bind({XK_Down, 0}, &Navigator::Forward);
+    keymap.Bind({XK_Down, 0}, &Navigator::RightByChar);
     keymap.Bind({XK_Down, kControlMask}, &Navigator::RightBySyllable);
     keymap.Bind({XK_KP_Down, 0}, &Navigator::RightByChar);
     keymap.Bind({XK_Home, 0}, &Navigator::Home);
@@ -104,7 +104,7 @@ void Navigator::OnSelect(Context*) {
 bool Navigator::LeftBySyllable(Context* ctx) {
   BeginMove(ctx);
   size_t confirmed_pos = ctx->composition().GetConfirmedPosition();
-  JumpLeft(ctx, confirmed_pos, true);
+  JumpLeft(ctx, confirmed_pos) || GoToEnd(ctx);
   return true;
 }
 
@@ -117,8 +117,7 @@ bool Navigator::LeftBySyllableNoLoop(Context* ctx) {
 
 bool Navigator::LeftByChar(Context* ctx) {
   BeginMove(ctx);
-  MoveLeft(ctx) || GoToEnd(ctx);
-  return true;
+  return MoveLeft(ctx);
 }
 
 bool Navigator::LeftByCharNoLoop(Context* ctx) {
@@ -134,9 +133,9 @@ bool Navigator::Rewind(Context* ctx) {
   // but not from the middle of a span.
   if (spans_.Count(confirmed_pos, spans_.end()) > 1 &&
       spans_.HasVertex(ctx->caret_pos())) {
-    JumpLeft(ctx, confirmed_pos, true);
+    JumpLeft(ctx, confirmed_pos) || GoToEnd(ctx);
   } else {
-    MoveLeft(ctx);
+    MoveLeft(ctx) || GoToEnd(ctx);
   }
   return true;
 }
@@ -169,8 +168,7 @@ bool Navigator::RightBySyllableNoLoop(Context* ctx) {
 
 bool Navigator::RightByChar(Context* ctx) {
   BeginMove(ctx);
-  MoveRight(ctx) || GoHome(ctx);
-  return true;
+  return MoveRight(ctx);
 }
 
 bool Navigator::RightByCharNoLoop(Context* ctx) {

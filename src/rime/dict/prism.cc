@@ -5,8 +5,9 @@
 // 2011-05-16 Zou Xu <zouivex@gmail.com>
 // 2012-01-26 GONG Chen <chen.sst@gmail.com>  spelling algebra support
 //
-#include <cfloat>
+#include <cstddef>
 #include <cstring>
+#include <limits>
 #include <queue>
 #include <rime/algo/algebra.h>
 #include <rime/dict/prism.h>
@@ -30,12 +31,6 @@ const int32_t kSpellingTypeMask = ~kTypeIsCorrectionMask;
 }  // namespace
 
 const char kPrismFormat[] = "Rime::Prism/5.0";
-const double kPrismFormatVersion = 5.0;
-
-const char kPrismFormatPrefix[] = "Rime::Prism/";
-const size_t kPrismFormatPrefixLen = sizeof(kPrismFormatPrefix) - 1;
-
-const char kDefaultAlphabet[] = "abcdefghijklmnopqrstuvwxyz";
 
 SpellingAccessor::SpellingAccessor(prism::SpellingMap* spelling_map,
                                    SyllableId spelling_id)
@@ -87,47 +82,81 @@ bool Prism::Load() {
 
   if (IsOpen())
     Close();
+  metadata_ = nullptr;
+  spelling_map_ = nullptr;
+  format_ = 0;
+  trie_->clear();
 
-  if (!OpenReadOnly()) {
+  std::error_code ec;
+  constexpr size_t legacy_header = offsetof(prism::Metadata, max_key_length);
+  if (std::filesystem::file_size(file_path(), ec) < legacy_header || ec ||
+      !OpenReadOnly()) {
     LOG(ERROR) << "error opening prism file '" << file_path() << "'.";
     return false;
   }
 
-  metadata_ = Find<prism::Metadata>(0);
-  if (!metadata_) {
+  auto* header = Find<prism::Metadata>(0);
+  if (!header || file_size() < legacy_header) {
     LOG(ERROR) << "metadata not found.";
     Close();
     return false;
   }
-  if (strncmp(metadata_->format, kPrismFormatPrefix, kPrismFormatPrefixLen)) {
-    LOG(ERROR) << "invalid metadata.";
+  // The v3/v4 trie starts where v5 stores max_key_length. Never read that
+  // field from a legacy mapping, even when the file is larger than the header.
+  if (!std::memchr(header->format, '\0', sizeof(header->format))) {
+    LOG(ERROR) << "unterminated prism format: " << file_path();
     Close();
     return false;
   }
-  format_ = atof(&metadata_->format[kPrismFormatPrefixLen]);
-
-  // 版本檢查: 強制重構舊版本
-  if (format_ < kPrismFormatVersion - DBL_EPSILON) {
-    LOG(INFO) << "prism format " << format_ << " is too old. upgrading to "
-              << kPrismFormatVersion;
+  if (!std::strcmp(header->format, kPrismFormat))
+    format_ = 5;
+  else if (!std::strcmp(header->format, "Rime::Prism/4.0"))
+    format_ = 4;
+  else if (!std::strcmp(header->format, "Rime::Prism/3.0"))
+    format_ = 3;
+  else {
+    LOG(ERROR) << "unsupported prism format: " << file_path();
     Close();
     return false;
   }
-
-  char* array = metadata_->double_array.get();
-  if (!array) {
-    LOG(ERROR) << "double array image not found.";
+  const size_t header_size = has_legacy_header() ? legacy_header : sizeof(*header);
+  // OffsetPtr stores a signed displacement relative to the field itself.
+  // Check it before constructing a pointer into the mapped file.
+  auto offset = [](const auto& field, size_t position) -> size_t {
+    int32_t displacement;
+    std::memcpy(&displacement, &field, sizeof(displacement));
+    return displacement > 0 ? position + displacement : 0;
+  };
+  const size_t array_offset = offset(header->double_array,
+                                     offsetof(prism::Metadata, double_array));
+  const size_t array_size = header->double_array_size;
+  if (array_offset < header_size || array_offset > file_size() ||
+      array_offset % trie_->unit_size() || !array_size ||
+      array_size > (file_size() - array_offset) / trie_->unit_size() ||
+      !std::memchr(header->alphabet, 0, sizeof(header->alphabet))) {
+    LOG(ERROR) << "invalid prism double array: " << file_path();
     Close();
     return false;
   }
-  size_t array_size = metadata_->double_array_size;
+  if (header->spelling_map) {
+    const size_t map_offset = offset(header->spelling_map,
+                                     offsetof(prism::Metadata, spelling_map));
+    constexpr size_t items = offsetof(prism::SpellingMap, at);
+    if (map_offset < array_offset + array_size * trie_->unit_size() ||
+        map_offset % alignof(prism::SpellingMap) ||
+        map_offset > file_size() - items ||
+        header->num_spellings >
+            (file_size() - map_offset - items) / sizeof(prism::SpellingMapItem) ||
+        header->spelling_map->size != header->num_spellings) {
+      LOG(ERROR) << "invalid prism spelling map: " << file_path();
+      Close();
+      return false;
+    }
+    spelling_map_ = header->spelling_map.get();
+  }
+  metadata_ = header;
   LOG(INFO) << "found double array image of size " << array_size << ".";
-  trie_->set_array(array, array_size);
-
-  spelling_map_ = NULL;
-  if (format_ > 1.0 - DBL_EPSILON) {
-    spelling_map_ = metadata_->spelling_map.get();
-  }
+  trie_->set_array(header->double_array.get(), array_size);
   return true;
 }
 
@@ -189,6 +218,8 @@ bool Prism::Build(const Syllabary& syllabary,
   metadata->num_syllables = num_syllables;
   metadata->num_spellings = num_spellings;
   metadata->max_key_length = max_key_length;
+  format_ = 5;
+  spelling_map_ = nullptr;
   metadata_ = metadata;
   // alphabet
   {
@@ -304,8 +335,7 @@ void Prism::ExpandSearch(std::string_view key,
     if (limit && ++count >= limit)
       return;
   }
-  const char* alphabet =
-      (format_ > 1.0 - DBL_EPSILON) ? metadata_->alphabet : kDefaultAlphabet;
+  const char* alphabet = metadata_->alphabet;
   std::queue<node_t> q;
   q.emplace(node_pos, key_pos);
   while (!q.empty()) {
@@ -337,6 +367,9 @@ size_t Prism::array_size() const {
 }
 
 size_t Prism::max_key_length() const {
+  // The canonicalizer caps this value at the remaining input length.
+  if (has_legacy_header())
+    return (std::numeric_limits<size_t>::max)();
   return metadata_ ? metadata_->max_key_length : 0;
 }
 

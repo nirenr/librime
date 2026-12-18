@@ -37,6 +37,7 @@ class DictCompiler {
   RIME_DLL virtual ~DictCompiler();
 
   RIME_DLL bool Compile(const path& schema_file);
+  RIME_DLL bool Compile(const path& schema_file, const string& algebra_path);
   void set_options(int options) { options_ = options; }
 
  private:
@@ -46,6 +47,7 @@ class DictCompiler {
                   const vector<path>& dict_files,
                   uint32_t dict_file_checksum);
   bool BuildPrism(const path& schema_file,
+                  const string& algebra_path,
                   uint32_t dict_file_checksum,
                   uint32_t schema_file_checksum,
                   const Syllabary& syllabary);

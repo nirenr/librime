@@ -585,6 +585,18 @@ void ConcreteEngine::InitializeComponents() {
                                       "segmentor", segmentors_);
   CreateComponentsFromList<Translator>(this, config, "engine/translators",
                                        "translator", translators_);
+  // Trime registers this optional component at runtime. Nothing is written to
+  // the user's schema/build files; disabled history never opens a database.
+  if (!schema_->schema_id().empty() && schema_->schema_id().front() != '.') {
+    if (auto history = Translator::Require("cloud_history_translator")) {
+      ComponentEntry<Translator> entry;
+      entry.component.reset(history->Create(Ticket(this, "cloud_history")));
+      entry.has_condition = true;
+      entry.condition.option_name = "cloud_history";
+      UpdateComponentEnabled(entry, context_.get());
+      if (entry.component) translators_.push_back(entry);
+    }
+  }
   CreateComponentsFromList<Filter>(this, config, "engine/filters", "filter",
                                    filters_);
   // create formatters

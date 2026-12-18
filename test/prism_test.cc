@@ -36,6 +36,21 @@ class RimePrismTest : public ::testing::Test {
   the<Prism> prism_;
 };
 
+TEST(PrismLegacyCompatibilityTest, LoadsRealV4IndexForImmediateLookup) {
+  const path fixture{"legacy_prism_test.bin"};
+  if (!std::filesystem::exists(fixture))
+    GTEST_SKIP() << "legacy device fixture is not installed";
+
+  Prism prism(fixture);
+  ASSERT_TRUE(prism.Load());
+  EXPECT_TRUE(prism.has_legacy_header());
+  EXPECT_GT(prism.max_key_length(), 5);
+  EXPECT_TRUE(prism.HasKey("zhong"));
+  vector<Prism::Match> matches;
+  prism.CommonPrefixSearch("zhongguo", &matches);
+  EXPECT_FALSE(matches.empty());
+}
+
 TEST_F(RimePrismTest, SaveAndLoad) {
   EXPECT_TRUE(prism_->Save());
   Prism test(prism_->file_path());

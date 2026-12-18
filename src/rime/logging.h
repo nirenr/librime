@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstring>
+#include <functional>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -41,6 +42,9 @@
 namespace rime {
 
 enum class LogSeverity { Info, Warning, Error, Fatal };
+
+using LogSink = std::function<void(LogSeverity, const char*, int,
+                                   const std::string&)>;
 
 // A log message is assembled with operator<< and written to the logging
 // backend in the destructor, so that LOG(INFO) << ... stays source-compatible
@@ -76,6 +80,7 @@ RIME_DLL void InitializeLogging(const char* app_name,
                                 int min_log_level,
                                 const char* log_dir);
 RIME_DLL void ShutdownLogging();
+RIME_DLL void AddLogSink(LogSink sink);
 
 RIME_DLL bool IsLoggingInitialized();
 // True when messages are not written to a log file and stderr is the primary

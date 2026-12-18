@@ -50,6 +50,8 @@ constexpr bool kAlsoLogToStderr = false;
 
 std::mutex g_mutex;
 std::shared_ptr<spdlog::logger> g_logger;
+std::shared_ptr<const std::vector<LogSink>> g_log_sinks =
+    std::make_shared<const std::vector<LogSink>>();
 bool g_initialized = false;
 bool g_log_to_stderr = true;
 std::vector<std::string> g_logging_directories;
@@ -393,6 +395,16 @@ void ShutdownLogging() {
   }
 }
 
+void AddLogSink(LogSink sink) {
+  if (!sink) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  auto log_sinks = std::make_shared<std::vector<LogSink>>(*g_log_sinks);
+  log_sinks->push_back(std::move(sink));
+  g_log_sinks = std::move(log_sinks);
+}
+
 bool IsLoggingInitialized() {
   std::lock_guard<std::mutex> lock(g_mutex);
   return g_initialized;
@@ -422,9 +434,11 @@ void LogMessageToSink(LogSeverity severity,
                       int line,
                       const std::string& message) {
   std::shared_ptr<spdlog::logger> logger;
+  std::shared_ptr<const std::vector<LogSink>> log_sinks;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     logger = g_logger;
+    log_sinks = g_log_sinks;
   }
 
   const char* source_file = file != nullptr ? file : "";
@@ -443,6 +457,14 @@ void LogMessageToSink(LogSeverity severity,
     std::fprintf(stderr, "%c %s:%d] %s\n", LevelChar(severity), source_file,
                  line, message.c_str());
     std::fflush(stderr);
+  }
+
+  for (const auto& log_sink : *log_sinks) {
+    try {
+      log_sink(severity, source_file, line, message);
+    } catch (...) {
+      // Observers must not interrupt engine work or fatal-log handling.
+    }
   }
 
   if (severity == LogSeverity::Fatal)

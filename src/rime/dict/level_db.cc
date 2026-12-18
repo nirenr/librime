@@ -310,7 +310,8 @@ bool LevelDb::OpenReadOnly() {
   loaded_ = status.ok();
 
   if (!loaded_) {
-    LOG(ERROR) << "Error opening db '" << name() << "' read-only.";
+    LOG(ERROR) << "Error opening db '" << name()
+               << "' read-only: " << status.ToString();
   }
   return loaded_;
 }

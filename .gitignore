@@ -3,6 +3,9 @@ build-static/
 debug/
 dist/
 data/*
+!data/test/
+data/test/*
+!data/test/secondary_translator*.yaml
 include/*
 lib/*
 bin/*

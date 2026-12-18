@@ -61,7 +61,9 @@ enum class CompileUnitResult {
 CompileUnitResult CreateDictionaryCompileUnit(const string& schema_id,
                                               the<Config> schema_config,
                                               bool verbose,
-                                              CompileUnit* unit);
+                                              CompileUnit* unit,
+                                              const string& name_space = "translator",
+                                              const string& algebra_path = "speller/algebra");
 
 // Estimates the peak memory of compiling the named dictionary from the size
 // of its source file.
@@ -70,6 +72,10 @@ uint64_t EstimateCompileMemory(const string& dict_name);
 // Compiles |dict| into artifacts resolved from |compiled_schema_path|.
 bool CompileDictionary(Dictionary* dict,
                        const path& compiled_schema_path,
+                       bool verbose = false);
+bool CompileDictionary(Dictionary* dict,
+                       const path& compiled_schema_path,
+                       const string& algebra_path,
                        bool verbose = false);
 
 // A graph of compile units. Dependencies are expressed as ordering constraints

@@ -12,6 +12,7 @@
 #include <rime/engine.h>
 #include <rime/dict/vocabulary.h>
 #include <rime/gear/charset_filter.h>
+#include <rime/gear/extended_charset_filter.h>
 
 namespace rime {
 
@@ -104,8 +105,8 @@ an<Translation> CharsetFilter::Apply(an<Translation> translation,
   if (default_ns && !engine_->context()->get_option("extended_charset")) {
     return New<CharsetFilterTranslation>(translation);
   }
-  if (!default_ns) {
-    LOG(ERROR) << "charset parameter is unsupported by basic charset_filter";
+  if (!default_ns && engine_->context()->get_option(name_space_)) {
+    return New<ExtendedCharsetFilterTranslation>(translation, name_space_);
   }
   return translation;
 }

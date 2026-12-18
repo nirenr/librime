@@ -277,6 +277,11 @@ static uint32_t compute_dict_file_checksum(uint32_t initial_checksum,
 }
 
 bool DictCompiler::Compile(const path& schema_file) {
+  return Compile(schema_file, "speller/algebra");
+}
+
+bool DictCompiler::Compile(const path& schema_file,
+                           const string& algebra_path) {
   LOG(INFO) << "compiling dictionary for " << schema_file;
   bool build_table_from_source = true;
   DictSettings settings;
@@ -354,7 +359,7 @@ bool DictCompiler::Compile(const path& schema_file) {
     else
       LOG(WARNING) << "couldn't load syllabary from '" << schema_file << "'";
   }
-  if (rebuild_prism && !BuildPrism(schema_file, dict_file_checksum,
+  if (rebuild_prism && !BuildPrism(schema_file, algebra_path, dict_file_checksum,
                                    schema_file_checksum, syllabary)) {
     return false;
   }
@@ -470,6 +475,7 @@ bool DictCompiler::BuildReverseDb(DictSettings* settings,
 }
 
 bool DictCompiler::BuildPrism(const path& schema_file,
+                              const string& algebra_path,
                               uint32_t dict_file_checksum,
                               uint32_t schema_file_checksum,
                               const Syllabary& syllabary) {
@@ -499,7 +505,7 @@ bool DictCompiler::BuildPrism(const path& schema_file,
       return false;
     }
     Projection p;
-    auto algebra = config.GetList("speller/algebra");
+    auto algebra = config.GetList(algebra_path);
     if (algebra && p.Load(algebra)) {
       for (const auto& x : *syllables) {
         script.AddSyllable(x);

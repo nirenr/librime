@@ -935,6 +935,12 @@ bool UserDictionary::RevertRecentTransaction() {
     return false;
   if (time(NULL) - transaction_time_ > 3 /*seconds*/)
     return false;
+  return AbortPendingTransaction();
+}
+
+bool UserDictionary::AbortPendingTransaction() {
+  auto db = As<Transactional>(db_);
+  if (!db || !db->in_transaction()) return false;
   if (!db->AbortTransaction())
     return false;
   // DB was rolled back; pending_ and cache_ are now inconsistent
