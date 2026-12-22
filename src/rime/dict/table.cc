@@ -4,13 +4,16 @@
 //
 // 2011-07-02 GONG Chen <chen.sst@gmail.com>
 //
-#include <cfloat>
-#include <cstring>
 #include <algorithm>
+#include <cfloat>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <queue>
 #include <utility>
-#include <rime/common.h>
+
 #include <rime/algo/syllabifier.h>
+#include <rime/common.h>
 #include <rime/dict/table.h>
 
 namespace rime {
@@ -21,31 +24,31 @@ const int kTableFormatLowestCompatible = 4.0;
 const char kTableFormatPrefix[] = "Rime::Table/";
 const size_t kTableFormatPrefixLen = sizeof(kTableFormatPrefix) - 1;
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const List<table::Entry>* list,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       entries_(list->at.get()),
       size_(list->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const Array<table::Entry>* array,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       entries_(array->at),
       size_(array->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(const Code& index_code,
+TableAccessor::TableAccessor(Code index_code,
                              const table::TailIndex* code_map,
                              double credibility,
                              double quality_len)
-    : index_code_(index_code),
+    : index_code_(std::move(index_code)),
       long_entries_(code_map->at),
       size_(code_map->size),
       credibility_(credibility),
@@ -67,7 +70,7 @@ size_t TableAccessor::remaining() const {
 
 const table::Entry* TableAccessor::entry() const {
   if (exhausted())
-    return NULL;
+    return nullptr;
   if (entries_)
     return &entries_[cursor_];
   else
@@ -76,18 +79,18 @@ const table::Entry* TableAccessor::entry() const {
 
 const table::Code* TableAccessor::extra_code() const {
   if (!long_entries_ || cursor_ >= size_)
-    return NULL;
+    return nullptr;
   return &long_entries_[cursor_].extra_code;
 }
 
 Code TableAccessor::code() const {
-  auto extra = extra_code();
+  const auto* extra = extra_code();
   if (!extra) {
     return index_code();
   }
   Code code(index_code());
-  for (auto p = extra->begin(); p != extra->end(); ++p) {
-    code.push_back(*p);
+  for (int p : *extra) {
+    code.push_back(p);
   }
   return code;
 }
@@ -145,7 +148,7 @@ static table::TrunkIndexNode* find_node(table::TrunkIndexNode* first,
                                         const SyllableId& key) {
   table::TrunkIndexNode target;
   target.key = key;
-  auto it = std::lower_bound(first, last, target, node_less);
+  auto* it = std::lower_bound(first, last, target, node_less);
   return it == last || key < it->key ? last : it;
 }
 
@@ -154,14 +157,14 @@ bool TableQuery::Walk(SyllableId syllable_id) {
     if (!lv1_index_ || syllable_id < 0 ||
         syllable_id >= static_cast<SyllableId>(lv1_index_->size))
       return false;
-    auto node = &lv1_index_->at[syllable_id];
+    auto* node = &lv1_index_->at[syllable_id];
     if (!node->next_level)
       return false;
     lv2_index_ = &node->next_level->trunk();
   } else if (level_ == 1) {
     if (!lv2_index_)
       return false;
-    auto node = find_node(lv2_index_->begin(), lv2_index_->end(), syllable_id);
+    auto* node = find_node(lv2_index_->begin(), lv2_index_->end(), syllable_id);
     if (node == lv2_index_->end())
       return false;
     if (!node->next_level)
@@ -170,7 +173,7 @@ bool TableQuery::Walk(SyllableId syllable_id) {
   } else if (level_ == 2) {
     if (!lv3_index_)
       return false;
-    auto node = find_node(lv3_index_->begin(), lv3_index_->end(), syllable_id);
+    auto* node = find_node(lv3_index_->begin(), lv3_index_->end(), syllable_id);
     if (node == lv3_index_->end())
       return false;
     if (!node->next_level)
@@ -182,7 +185,11 @@ bool TableQuery::Walk(SyllableId syllable_id) {
   return true;
 }
 
-inline static Code add_syllable(Code code, SyllableId syllable_id) {
+static Code MakeIndexCode(const TableQueryCode& index_code,
+                          SyllableId syllable_id) {
+  Code code;
+  code.reserve(index_code.size() + 1);
+  code.assign(index_code.begin(), index_code.end());
   code.push_back(syllable_id);
   return code;
 }
@@ -196,22 +203,25 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
     if (!lv1_index_ || syllable_id < 0 ||
         syllable_id >= static_cast<SyllableId>(lv1_index_->size))
       return TableAccessor();
-    auto node = &lv1_index_->at[syllable_id];
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    auto* node = &lv1_index_->at[syllable_id];
+    return TableAccessor(MakeIndexCode(index_code_, syllable_id),
+                         &node->entries, credibility, quality_len);
   } else if (level_ == 1 || level_ == 2) {
-    auto index = (level_ == 1) ? lv2_index_ : lv3_index_;
+    auto* index = (level_ == 1) ? lv2_index_ : lv3_index_;
     if (!index)
       return TableAccessor();
-    auto node = find_node(index->begin(), index->end(), syllable_id);
+    auto* node = find_node(index->begin(), index->end(), syllable_id);
     if (node == index->end())
       return TableAccessor();
-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
-                         credibility, quality_len);
+    return TableAccessor(MakeIndexCode(index_code_, syllable_id),
+                         &node->entries, credibility, quality_len);
   } else if (level_ == 3) {
     if (!lv4_index_)
       return TableAccessor();
-    return TableAccessor(index_code_, lv4_index_, credibility, quality_len);
+    Code code;
+    code.reserve(index_code_.size());
+    code.assign(index_code_.begin(), index_code_.end());
+    return TableAccessor(std::move(code), lv4_index_, credibility, quality_len);
   }
   return TableAccessor();
 }
@@ -244,7 +254,7 @@ bool Table::AddString(std::string_view src,
 }
 
 bool Table::OnBuildStart() {
-  string_table_builder_.reset(new StringTableBuilder);
+  string_table_builder_ = std::make_unique<StringTableBuilder>();
   return true;
 }
 
@@ -252,7 +262,7 @@ bool Table::OnBuildFinish() {
   string_table_builder_->Build();
   // saving string table image
   size_t image_size = string_table_builder_->BinarySize();
-  char* image = Allocate<char>(image_size);
+  char* image = AllocateAlignedBytes(image_size, StringTable::kImageAlignment);
   if (!image) {
     LOG(ERROR) << "Error creating string table image.";
     return false;
@@ -265,14 +275,14 @@ bool Table::OnBuildFinish() {
 }
 
 bool Table::OnLoad() {
-  string_table_.reset(new StringTable(metadata_->string_table.get(),
-                                      metadata_->string_table_size));
+  string_table_ = std::make_unique<StringTable>(metadata_->string_table.get(),
+                                                metadata_->string_table_size);
   return true;
 }
 
 Table::Table(const path& file_path) : MappedFile(file_path) {}
 
-Table::~Table() {}
+Table::~Table() = default;
 
 bool Table::Load() {
   LOG(INFO) << "loading table file: " << file_path();
@@ -291,12 +301,21 @@ bool Table::Load() {
     Close();
     return false;
   }
-  if (strncmp(metadata_->format, kTableFormatPrefix, kTableFormatPrefixLen)) {
+  if (strncmp(metadata_->format, kTableFormatPrefix, kTableFormatPrefixLen) !=
+      0) {
     LOG(ERROR) << "invalid metadata.";
     Close();
     return false;
   }
-  double format_version = atof(&metadata_->format[kTableFormatPrefixLen]);
+  // Controlled metadata format field.
+  const char* format_str = &metadata_->format[kTableFormatPrefixLen];
+  char* format_end = nullptr;
+  double format_version = std::strtod(format_str, &format_end);
+  if (format_end == format_str) {
+    LOG(ERROR) << "invalid table format version.";
+    Close();
+    return false;
+  }
   if (format_version < kTableFormatLowestCompatible - DBL_EPSILON) {
     LOG(ERROR) << "table format version " << format_version
                << " is no longer supported. please upgrade to version "
@@ -328,6 +347,10 @@ bool Table::Save() {
     return false;
   }
 
+  // The string table is built here, after the caller has had a chance to
+  // release whatever the index was built from.
+  if (string_table_builder_ && !FinishBuild())
+    return false;
   return ShrinkToFit();
 }
 
@@ -387,37 +410,11 @@ bool Table::FinishBuild() {
 }
 
 bool Table::Build(const Syllabary& syllabary,
-                  Vocabulary& vocabulary,
-                  size_t num_entries,
-                  uint32_t dict_file_checksum,
-                  bool release_vocabulary,
-                  const std::function<bool()>& on_vocabulary_indexed) {
-  const size_t num_syllables = syllabary.size();
-  if (!BeginBuild(syllabary, num_entries, dict_file_checksum))
-    return false;
-
-  LOG(INFO) << "creating table index.";
-  index_ = BuildIndex(vocabulary, num_syllables);
-  if (!index_) {
-    LOG(ERROR) << "Error creating table index.";
-    return false;
-  }
-  metadata_->index = index_;
-
-  // The index keeps only syllable ids, so callers may extract data that still
-  // needs the vocabulary and then release it before building the string table.
-  if (on_vocabulary_indexed && !on_vocabulary_indexed())
-    return false;
-  if (release_vocabulary)
-    vocabulary.clear();
-
-  return FinishBuild();
-}
-
-bool Table::Build(const Syllabary& syllabary,
-                  const CompactDictEntryList& entries,
+                  const Vocabulary& entries,
                   size_t num_entries,
                   uint32_t dict_file_checksum) {
+  if (!entries.Validate())
+    return false;
   const size_t num_syllables = syllabary.size();
   if (!BeginBuild(syllabary, num_entries, dict_file_checksum))
     return false;
@@ -429,189 +426,201 @@ bool Table::Build(const Syllabary& syllabary,
     return false;
   }
   metadata_->index = index_;
-
-  return FinishBuild();
+  return true;
 }
 
-table::Index* Table::BuildIndex(const Vocabulary& vocabulary,
+table::Index* Table::BuildIndex(const Vocabulary& entries,
                                 size_t num_syllables) {
   return reinterpret_cast<table::Index*>(
-      BuildHeadIndex(vocabulary, num_syllables));
+      BuildHeadIndex(entries, num_syllables));
 }
 
-table::Index* Table::BuildIndex(const CompactDictEntryList& entries,
-                                size_t num_syllables) {
-  auto index = CreateArray<table::HeadIndexNode>(num_syllables);
-  if (!index || entries.page_offsets.size() != num_syllables + 1)
-    return NULL;
-  for (size_t syllable_id = 0; syllable_id < num_syllables; ++syllable_id) {
-    auto& node(index->at[syllable_id]);
-    if (!BuildEntryList(entries, entries.page_offsets[syllable_id],
-                        entries.page_offsets[syllable_id + 1], &node.entries))
-      return NULL;
-  }
-  return reinterpret_cast<table::Index*>(index);
-}
-
-table::HeadIndex* Table::BuildHeadIndex(const Vocabulary& vocabulary,
+table::HeadIndex* Table::BuildHeadIndex(const Vocabulary& entries,
                                         size_t num_syllables) {
-  auto index = CreateArray<table::HeadIndexNode>(num_syllables);
-  if (!index) {
-    return NULL;
-  }
-  for (const auto& v : vocabulary) {
-    int syllable_id = v.first;
-    auto& node(index->at[syllable_id]);
-    const auto& entries(v.second.entries);
-    if (!BuildEntryList(entries, &node.entries)) {
-      return NULL;
+  auto* index = CreateArray<table::HeadIndexNode>(num_syllables);
+  if (!index)
+    return nullptr;
+
+  size_t begin = 0;
+  while (begin < entries.entries.size()) {
+    const auto& first = entries.entries[begin];
+    const SyllableId syllable_id = entries.codes[first.code_offset];
+    if (syllable_id < 0 || static_cast<size_t>(syllable_id) >= num_syllables) {
+      LOG(ERROR) << "invalid syllable id in vocabulary: " << syllable_id;
+      return nullptr;
     }
-    if (v.second.next_level) {
-      Code code;
-      code.push_back(syllable_id);
-      auto next_level_index = BuildTrunkIndex(code, *v.second.next_level);
-      if (!next_level_index) {
-        return NULL;
-      }
-      node.next_level = reinterpret_cast<table::PhraseIndex*>(next_level_index);
+
+    size_t group_end = begin + 1;
+    while (group_end < entries.entries.size() &&
+           entries.codes[entries.entries[group_end].code_offset] ==
+               syllable_id) {
+      ++group_end;
     }
+
+    size_t exact_end = begin;
+    while (exact_end < group_end &&
+           entries.entries[exact_end].code_length == 1) {
+      ++exact_end;
+    }
+
+    auto& node = index->at[syllable_id];
+    if (!BuildEntryList(entries, begin, exact_end, &node.entries))
+      return nullptr;
+    if (exact_end < group_end) {
+      auto* next_level = BuildTrunkIndex(entries, exact_end, group_end, 1);
+      if (!next_level)
+        return nullptr;
+      node.next_level = reinterpret_cast<table::PhraseIndex*>(next_level);
+    }
+    begin = group_end;
   }
   return index;
 }
 
-table::TrunkIndex* Table::BuildTrunkIndex(const Code& prefix,
-                                          const Vocabulary& vocabulary) {
-  auto index = CreateArray<table::TrunkIndexNode>(vocabulary.size());
-  if (!index) {
-    return NULL;
+table::TrunkIndex* Table::BuildTrunkIndex(const Vocabulary& entries,
+                                          size_t begin,
+                                          size_t end,
+                                          size_t depth) {
+  if (begin >= end) {
+    LOG(ERROR) << "empty range for table trunk.";
+    return nullptr;
   }
-  size_t count = 0;
-  for (const auto& v : vocabulary) {
-    int syllable_id = v.first;
-    auto& node(index->at[count++]);
-    node.key = syllable_id;
-    const auto& entries(v.second.entries);
-    if (!BuildEntryList(entries, &node.entries)) {
-      return NULL;
+
+  size_t num_groups = 0;
+  for (size_t i = begin; i < end;) {
+    const auto& entry = entries.entries[i];
+    if (entry.code_length <= depth) {
+      LOG(ERROR) << "code too short in vocabulary.";
+      return nullptr;
     }
-    if (v.second.next_level) {
-      Code code(prefix);
-      code.push_back(syllable_id);
-      if (code.size() < Code::kIndexCodeMaxLength) {
-        auto next_level_index = BuildTrunkIndex(code, *v.second.next_level);
-        if (!next_level_index) {
-          return NULL;
-        }
-        node.next_level =
-            reinterpret_cast<table::PhraseIndex*>(next_level_index);
+    const SyllableId key = entries.codes[entry.code_offset + depth];
+    ++num_groups;
+    ++i;
+    while (i < end) {
+      const auto& next = entries.entries[i];
+      if (next.code_length <= depth ||
+          entries.codes[next.code_offset + depth] != key) {
+        break;
+      }
+      ++i;
+    }
+  }
+
+  auto* index = CreateArray<table::TrunkIndexNode>(num_groups);
+  if (!index)
+    return nullptr;
+
+  size_t count = 0;
+  for (size_t group_begin = begin; group_begin < end;) {
+    const auto& first = entries.entries[group_begin];
+    const SyllableId key = entries.codes[first.code_offset + depth];
+
+    size_t group_end = group_begin + 1;
+    while (group_end < end) {
+      const auto& entry = entries.entries[group_end];
+      if (entry.code_length <= depth ||
+          entries.codes[entry.code_offset + depth] != key) {
+        break;
+      }
+      ++group_end;
+    }
+
+    size_t exact_end = group_begin;
+    while (exact_end < group_end &&
+           entries.entries[exact_end].code_length == depth + 1) {
+      ++exact_end;
+    }
+
+    auto& node = index->at[count++];
+    node.key = key;
+    if (!BuildEntryList(entries, group_begin, exact_end, &node.entries))
+      return nullptr;
+    if (exact_end < group_end) {
+      if (depth + 1 < Code::kIndexCodeMaxLength) {
+        auto* next_level =
+            BuildTrunkIndex(entries, exact_end, group_end, depth + 1);
+        if (!next_level)
+          return nullptr;
+        node.next_level = reinterpret_cast<table::PhraseIndex*>(next_level);
       } else {
-        auto tail_index = BuildTailIndex(code, *v.second.next_level);
-        if (!tail_index) {
-          return NULL;
-        }
-        node.next_level = reinterpret_cast<table::PhraseIndex*>(tail_index);
+        auto* tail = BuildTailIndex(entries, exact_end, group_end);
+        if (!tail)
+          return nullptr;
+        node.next_level = reinterpret_cast<table::PhraseIndex*>(tail);
       }
     }
+    group_begin = group_end;
   }
   return index;
 }
 
-table::TailIndex* Table::BuildTailIndex(const Code&,
-                                        const Vocabulary& vocabulary) {
-  if (vocabulary.find(-1) == vocabulary.end()) {
-    return NULL;
+table::TailIndex* Table::BuildTailIndex(const Vocabulary& entries,
+                                        size_t begin,
+                                        size_t end) {
+  if (begin >= end) {
+    LOG(ERROR) << "empty range for table tail.";
+    return nullptr;
   }
-  const auto& page(vocabulary.find(-1)->second);
-  DLOG(INFO) << "page size: " << page.entries.size();
-  auto index = CreateArray<table::LongEntry>(page.entries.size());
-  if (!index) {
-    return NULL;
-  }
-  size_t count = 0;
-  for (const auto& src : page.entries) {
-    DLOG(INFO) << "count: " << count;
-    DLOG(INFO) << "entry: " << src.text;
-    auto& dest(index->at[count++]);
-    size_t extra_code_length = src.code.size() - Code::kIndexCodeMaxLength;
-    DLOG(INFO) << "extra code length: " << extra_code_length;
+
+  auto* index = CreateArray<table::LongEntry>(end - begin);
+  if (!index)
+    return nullptr;
+
+  for (size_t i = begin; i < end; ++i) {
+    const auto& src = entries.entries[i];
+    if (src.code_length <= Code::kIndexCodeMaxLength) {
+      LOG(ERROR) << "code too short for table tail.";
+      return nullptr;
+    }
+    auto& dest = index->at[i - begin];
+    const size_t extra_code_length =
+        src.code_length - Code::kIndexCodeMaxLength;
     dest.extra_code.size = extra_code_length;
     dest.extra_code.at = Allocate<SyllableId>(extra_code_length);
     if (!dest.extra_code.at) {
       LOG(ERROR) << "Error creating code sequence; file size: " << file_size();
-      return NULL;
+      return nullptr;
     }
-    std::copy(src.code.begin() + Code::kIndexCodeMaxLength, src.code.end(),
-              dest.extra_code.begin());
-    BuildEntry(src, &dest.entry);
+    std::copy(
+        entries.codes.begin() + src.code_offset + Code::kIndexCodeMaxLength,
+        entries.codes.begin() + src.code_offset + src.code_length,
+        dest.extra_code.begin());
+    if (!BuildEntry(entries, src, &dest.entry))
+      return nullptr;
   }
   return index;
 }
 
-Array<table::Entry>* Table::BuildEntryArray(const ShortDictEntryList& entries) {
-  auto array = CreateArray<table::Entry>(entries.size());
-  if (!array) {
-    return NULL;
-  }
-  for (size_t i = 0; i < entries.size(); ++i) {
-    if (!BuildEntry(entries[i], &array->at[i])) {
-      return NULL;
-    }
-  }
-  return array;
-}
-
-bool Table::BuildEntryList(const ShortDictEntryList& src,
-                           List<table::Entry>* dest) {
-  if (!dest)
-    return false;
-  dest->size = src.size();
-  dest->at = Allocate<table::Entry>(src.size());
-  if (!dest->at) {
-    LOG(ERROR) << "Error creating table entries; file size: " << file_size();
-    return false;
-  }
-  size_t i = 0;
-  for (auto d = src.begin(); d != src.end(); ++d, ++i) {
-    if (!BuildEntry(*d, &dest->at[i]))
-      return false;
-  }
-  return true;
-}
-
-bool Table::BuildEntryList(const CompactDictEntryList& src,
+bool Table::BuildEntryList(const Vocabulary& src,
                            size_t begin,
                            size_t end,
                            List<table::Entry>* dest) {
   if (!dest || begin > end || end > src.entries.size())
     return false;
   dest->size = end - begin;
-  if (begin == end) {
-    dest->at = nullptr;
-    return true;
-  }
+  // Allocate even for an empty range to keep the legacy table layout.
   dest->at = Allocate<table::Entry>(dest->size);
   if (!dest->at) {
     LOG(ERROR) << "Error creating table entries; file size: " << file_size();
     return false;
   }
   for (size_t i = begin; i < end; ++i) {
-    const auto& entry = src.entries[i];
-    if (!AddString(src.text_of(entry), &dest->at[i - begin].text, entry.weight))
+    if (!BuildEntry(src, src.entries[i], &dest->at[i - begin]))
       return false;
-    dest->at[i - begin].weight = static_cast<table::Weight>(entry.weight);
   }
   return true;
 }
 
-bool Table::BuildEntry(const ShortDictEntry& dict_entry, table::Entry* entry) {
-  if (!entry)
+bool Table::BuildEntry(const Vocabulary& src,
+                       const Vocabulary::Entry& entry,
+                       table::Entry* dest) {
+  if (!dest)
     return false;
-  if (!AddString(dict_entry.text, &entry->text, dict_entry.weight)) {
-    LOG(ERROR) << "Error creating table entry '" << dict_entry.text
-               << "'; file size: " << file_size();
+  if (!AddString(src.text_of(entry), &dest->text, entry.weight)) {
+    LOG(ERROR) << "Error creating table entry; file size: " << file_size();
     return false;
   }
-  entry->weight = static_cast<table::Weight>(dict_entry.weight);
+  dest->weight = static_cast<table::Weight>(entry.weight);
   return true;
 }
 
@@ -677,7 +686,7 @@ bool Table::Query(const SyllableGraph& syll_graph,
     }
     for (const auto& spellings : index->second) {
       SyllableId syll_id = spellings.first;
-      for (auto props : spellings.second) {
+      for (const auto* props : spellings.second) {
         size_t end_pos = props->end_pos;
 
         double penalty = 0.0;

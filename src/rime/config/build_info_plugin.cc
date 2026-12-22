@@ -3,15 +3,17 @@
 // Distributed under the BSD License
 //
 #include <filesystem>
-#include <rime/service.h>
+
 #include <rime/algo/fs.h>
 #include <rime/config/config_compiler.h>
 #include <rime/config/config_types.h>
 #include <rime/config/plugins.h>
+#include <rime/service.h>
 
 namespace rime {
 
-bool BuildInfoPlugin::ReviewCompileOutput(ConfigCompiler*, an<ConfigResource>) {
+bool BuildInfoPlugin::ReviewCompileOutput(ConfigCompiler* /*compiler*/,
+                                          an<ConfigResource> /*resource*/) {
   return true;
 }
 

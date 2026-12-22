@@ -8,6 +8,7 @@
 //
 #include <algorithm>
 #include <functional>
+
 #include <rime/candidate.h>
 #include <rime/config.h>
 #include <rime/dict/vocabulary.h>
@@ -83,7 +84,7 @@ Poet::Poet(const Language* language, Config* config, Compare compare)
       grammar_(create_grammar(config)),
       compare_(compare) {}
 
-Poet::~Poet() {}
+Poet::~Poet() = default;
 
 bool Poet::CompareWeight(const Line& one, const Line& other) {
   return one.weight < other.weight;
@@ -172,15 +173,17 @@ struct DynamicProgramming {
   static void Initiate(State& initial_state) { initial_state = Line::kEmpty; }
 
   static void ForEachCandidate(const State& state,
-                               Poet::Compare,
+                               Poet::Compare /*compare*/,
                                UpdateLineCandidate update) {
     update(state);
   }
 
-  static Line& BestLineToUpdate(State& state, const Line&) { return state; }
+  static Line& BestLineToUpdate(State& state, const Line& /*new_line*/) {
+    return state;
+  }
 
-  static const Line& BestLineInState(const State& final_state,
-                                     const Poet::Compare&) {
+  static Line BestLineInState(const State& final_state,
+                              const Poet::Compare& /*compare*/) {
     return final_state;
   }
 };

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iterator>
 #include <ostream>
+
 #include <rime/menu.h>
 #include <rime/segmentation.h>
 
@@ -52,7 +53,7 @@ an<Candidate> Segment::GetSelectedCandidate() const {
   return GetCandidateAt(selected_index);
 }
 
-Segmentation::Segmentation() {}
+Segmentation::Segmentation() = default;
 
 void Segmentation::Reset(const string& new_input) {
   DLOG(INFO) << "reset to " << size() << " segments.";

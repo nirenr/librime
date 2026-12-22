@@ -40,7 +40,7 @@ Build dependencies
 ---
   - compiler with C++17 support
   - cmake>=3.25
-  - libboost>=1.74
+  - libboost>=1.83
   - libleveldb
   - libmarisa
   - libopencc>=1.0.2
@@ -125,8 +125,6 @@ Credits
 We are grateful to the makers of the following open source libraries:
 
   - [Boost C++ Libraries](http://www.boost.org/) (Boost Software License)
-  - [spdlog](https://github.com/gabime/spdlog) (MIT License)
-  - [fmt](https://github.com/fmtlib/fmt) (MIT License)
   - [Google Test](https://github.com/google/googletest) (The 3-Clause BSD License)
   - [LevelDB](https://github.com/google/leveldb) (The 3-Clause BSD License)
   - [marisa-trie](https://github.com/s-yata/marisa-trie) (BSD 2-Clause License, LGPL 2.1)

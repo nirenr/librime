@@ -5,6 +5,7 @@
 // 2011-07-05 GONG Chen <chen.sst@gmail.com>
 //
 #include <filesystem>
+
 #include <rime/algo/syllabifier.h>
 #include <rime/common.h>
 #include <rime/dict/dictionary.h>
@@ -12,6 +13,7 @@
 #include <rime/schema.h>
 #include <rime/service.h>
 #include <rime/ticket.h>
+
 #include <utility>
 
 namespace rime {
@@ -301,9 +303,8 @@ Dictionary::Dictionary(string name,
       tables_(std::move(tables)),
       prism_(std::move(prism)) {}
 
-Dictionary::~Dictionary() {
-  // should not close shared table and prism objects
-}
+// Should not close shared table and prism objects.
+Dictionary::~Dictionary() = default;
 
 static void lookup_table(Table* table,
                          DictEntryCollector* collector,
@@ -360,7 +361,7 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
     it->second.Sort();
     if (blacklist && !blacklist->empty()) {
       it->second.AddFilter([blacklist](an<DictEntry> entry) {
-        return entry && !blacklist->count(entry->text);
+        return entry && !blacklist->contains(entry->text);
       });
       if (it->second.exhausted()) {
         it = collector->erase(it);
@@ -375,7 +376,7 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
 }
 
 size_t Dictionary::LookupWords(DictEntryIterator* result,
-                               const string& str_code,
+                               std::string_view str_code,
                                bool predictive,
                                size_t expand_search_limit,
                                const hash_set<string>* blacklist) {
@@ -418,9 +419,12 @@ size_t Dictionary::LookupWords(DictEntryIterator* result,
       }
     }
   }
+  if (!predictive) {
+    result->Sort();
+  }
   if (blacklist && !blacklist->empty()) {
     result->AddFilter([blacklist](an<DictEntry> entry) {
-      return entry && !blacklist->count(entry->text);
+      return entry && !blacklist->contains(entry->text);
     });
   }
   return keys.size();
@@ -498,7 +502,7 @@ DictionaryComponent::DictionaryComponent()
           Service::instance().CreateDeployedResourceResolver(
               kTableResourceType)) {}
 
-DictionaryComponent::~DictionaryComponent() {}
+DictionaryComponent::~DictionaryComponent() = default;
 
 Dictionary* DictionaryComponent::Create(const Ticket& ticket) {
   if (!ticket.schema)

@@ -6,12 +6,12 @@
 //
 #include <algorithm>
 #include <fstream>
+#include <memory>
 #include <utility>
+
 #include <boost/algorithm/string.hpp>
-#include <boost/version.hpp>
-#if BOOST_VERSION >= 108100
 #include <boost/unordered/unordered_flat_set.hpp>
-#endif
+
 #include <rime/algo/strings.h>
 #include <rime/dict/dict_settings.h>
 #include <rime/dict/entry_collector.h>
@@ -74,11 +74,7 @@ struct EntryKey {
   }
 };
 
-#if BOOST_VERSION >= 108100
 using SeenSyllableSet = boost::unordered_flat_set<EntryKey>;
-#else
-using SeenSyllableSet = hash_set<EntryKey>;
-#endif
 
 }  // namespace
 
@@ -88,12 +84,12 @@ static bool has_significant_weight(double weight, double total_weight) {
   return !(weight < total_weight * kMinSignificantWeightRatio);
 }
 
-EntryCollector::EntryCollector() {}
+EntryCollector::EntryCollector() = default;
 
 EntryCollector::EntryCollector(Syllabary&& fixed_syllabary)
     : syllabary(std::move(fixed_syllabary)), build_syllabary(false) {}
 
-EntryCollector::~EntryCollector() {}
+EntryCollector::~EntryCollector() = default;
 
 void EntryCollector::Configure(DictSettings* settings) {
   if (settings->use_preset_vocabulary()) {
@@ -101,9 +97,9 @@ void EntryCollector::Configure(DictSettings* settings) {
   }
 
   if (settings->use_rule_based_encoder()) {
-    encoder.reset(new TableEncoder(this));
+    encoder = std::make_unique<TableEncoder>(this);
   } else {
-    encoder.reset(new ScriptEncoder(this));
+    encoder = std::make_unique<ScriptEncoder>(this);
   }
   encoder->LoadSettings(settings);
 }
@@ -118,7 +114,7 @@ void EntryCollector::Collect(const vector<path>& dict_files) {
 void EntryCollector::LoadPresetVocabulary(DictSettings* settings) {
   auto vocabulary = settings->vocabulary();
   LOG(INFO) << "loading preset vocabulary: " << vocabulary;
-  preset_vocabulary.reset(new PresetVocabulary(vocabulary));
+  preset_vocabulary = std::make_unique<PresetVocabulary>(vocabulary);
   if (preset_vocabulary) {
     if (settings->max_phrase_length() > 0)
       preset_vocabulary->set_max_phrase_length(settings->max_phrase_length());
@@ -205,7 +201,8 @@ void EntryCollector::Finish() {
   LOG(INFO) << "Pass 2: total " << num_entries << " entries collected.";
   if (preset_vocabulary) {
     preset_vocabulary->Reset();
-    string phrase, weight_str;
+    string phrase;
+    string weight_str;
     while (preset_vocabulary->GetNextEntry(&phrase, &weight_str)) {
       if (collection.find(phrase) != collection.end())
         continue;
@@ -225,17 +222,15 @@ void EntryCollector::Finish() {
   LOG(INFO) << "Pass 3: total " << num_entries << " entries collected.";
 }
 
-void EntryCollector::CreateEntry(const string& word,
-                                 const string& code_str,
-                                 const string& weight_str) {
+void EntryCollector::CreateEntry(std::string_view word,
+                                 std::string_view code_str,
+                                 std::string_view weight_str) {
   CreateEntryImpl(word, code_str, weight_str);
 }
 
 void EntryCollector::CreateEntryImpl(std::string_view word,
                                      std::string_view code_str,
                                      std::string_view weight_str) {
-  RawCode raw_code;
-  raw_code.FromStringView(code_str);
   RawDictEntry e;
   e.text.assign(word);
   e.code.assign(code_str);
@@ -267,10 +262,16 @@ void EntryCollector::CreateEntryImpl(std::string_view word,
     }
   }
   // learn new syllables, or check if syllables are in the fixed syllabary.
-  for (const string& s : raw_code) {
-    if (syllabary.find(s) == syllabary.end()) {
+  size_t num_syllables = 0;
+  std::string_view s;
+  string syllable;
+  for (SyllableIterator it(code_str); it.Next(&s);) {
+    ++num_syllables;
+    // Reuse one buffer so the short syllables stay in its SSO storage.
+    syllable.assign(s);
+    if (syllabary.find(syllable) == syllabary.end()) {
       if (build_syllabary) {
-        syllabary.insert(s);
+        syllabary.insert(syllable);
       } else {
         LOG(ERROR) << "dropping entry '" << e.text
                    << "' with invalid syllable: " << s;
@@ -280,7 +281,7 @@ void EntryCollector::CreateEntryImpl(std::string_view word,
   }
   // Keep an already-built word map up to date; entries added while encoding
   // preset phrases must remain visible to subsequent TranslateWord() calls.
-  if (words_built_ && raw_code.size() == 1 &&
+  if (words_built_ && num_syllables == 1 &&
       !AddWordEncoding(&words[e.text], e.code, e.weight)) {
     LOG(WARNING) << "duplicate word definition '" << e.text << "': [" << e.code
                  << "].";
@@ -368,7 +369,8 @@ void EntryCollector::BuildWords() {
   }
 }
 
-bool EntryCollector::TranslateWord(const string& word, vector<string>* result) {
+bool EntryCollector::TranslateWord(std::string_view word,
+                                   vector<string>* result) {
   const auto& s = stems.find(word);
   if (s != stems.end()) {
     for (const string& stem : s->second) {

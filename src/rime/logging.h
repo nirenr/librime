@@ -16,23 +16,27 @@
 #include <string>
 #include <vector>
 
+#include "log_sink.h"
+
 // This header implements the subset of glog's logging surface that librime
-// uses, backed by spdlog.
+// uses on top of the log facade declared in log_sink.h.  Messages are
+// assembled here and dispatched to the active LogSink; librime does not
+// depend on a particular logging library.
 //
-// Logging behavior:
+// Built-in sink behavior (the default without SetLogSink()):
 //   * Four per-severity files per process, mode 0600:
-//       <app>.<YYYYmmdd>.<pid>.INFO.log
-//       <app>.<YYYYmmdd>.<pid>.WARNING.log
-//       <app>.<YYYYmmdd>.<pid>.ERROR.log
-//       <app>.<YYYYmmdd>.<pid>.FATAL.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.INFO.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.WARNING.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.ERROR.log
+//       <app>.<YYYYmmdd-HHMMSS>.<pid>.FATAL.log
 //     As in glog, a message is written to its own severity file and to every
 //     lower-severity file: INFO receives all messages, WARNING receives
 //     WARNING and above, ERROR receives ERROR and above, and FATAL receives
 //     only FATAL messages.
-//   * All four files and links are created when logging is initialized.
+//   * Each file and link is created when the first matching message is logged.
 //   * <app>.INFO, <app>.WARNING, <app>.ERROR and <app>.FATAL link to the
 //     corresponding current file.
-//   * Lines use spdlog's default full pattern, e.g.
+//   * Lines look like
 //       [2026-10-23 12:34:56.123] [app] [info] [file.cc:42] message
 //   * With a log file open, ERROR and FATAL messages are mirrored to stderr
 //     (glog's default --stderrthreshold).  INFO and WARNING go to stderr only
@@ -41,10 +45,9 @@
 //   * VLOG is disabled unless SetVlogLevel() is called.
 namespace rime {
 
-enum class LogSeverity { Info, Warning, Error, Fatal };
-
-using LogSink = std::function<void(LogSeverity, const char*, int,
-                                   const std::string&)>;
+// Additional observers receive records without replacing the host/default sink.
+using LogObserver = std::function<void(LogSeverity, const char*, int,
+                                       const std::string&)>;
 
 // A log message is assembled with operator<< and written to the logging
 // backend in the destructor, so that LOG(INFO) << ... stays source-compatible
@@ -80,7 +83,7 @@ RIME_DLL void InitializeLogging(const char* app_name,
                                 int min_log_level,
                                 const char* log_dir);
 RIME_DLL void ShutdownLogging();
-RIME_DLL void AddLogSink(LogSink sink);
+RIME_DLL void AddLogSink(LogObserver sink);
 
 RIME_DLL bool IsLoggingInitialized();
 // True when messages are not written to a log file and stderr is the primary

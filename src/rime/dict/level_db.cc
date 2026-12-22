@@ -9,19 +9,23 @@
 #include <leveldb/db.h>
 #include <leveldb/env.h>
 #include <leveldb/write_batch.h>
+
 #include <rime/common.h>
-#include <rime/service.h>
 #include <rime/dict/level_db.h>
 #include <rime/dict/user_db.h>
+#include <rime/service.h>
+
+#include <memory>
+#include <optional>
 
 namespace rime {
 
 static const char* kMetaCharacter = "\x01";
 
 static leveldb::Cache* SharedBlockCache() {
-  // The in-memory user dict cache serves most lookups, so LevelDB only backs
-  // point reads/writes and infrequent scans. Share one small block cache across
-  // all user dbs instead of letting each DB allocate its default 8MB cache.
+  // CacheDb serves most reads of user dbs from memory, so LevelDB mostly
+  // loads ranges and writes. Share one small block cache across all user dbs
+  // instead of letting each allocate its default 8MB cache.
   static leveldb::Cache* cache = leveldb::NewLRUCache(2 << 20);
   return cache;
 }
@@ -37,13 +41,15 @@ struct LevelDbCursor {
 
   bool IsValid() const { return iterator && iterator->Valid(); }
 
+  bool Failed() const { return iterator && !iterator->status().ok(); }
+
   string GetKey() const { return iterator->key().ToString(); }
 
   string GetValue() const { return iterator->value().ToString(); }
 
-  void Next() { iterator->Next(); }
+  void Next() const { iterator->Next(); }
 
-  bool Jump(const string& key) {
+  bool Jump(const string& key) const {
     if (!iterator) {
       return false;
     }
@@ -60,6 +66,9 @@ struct LevelDbCursor {
 struct LevelDbWrapper {
   leveldb::DB* ptr = nullptr;
   leveldb::WriteBatch batch;
+  // The batch's latest write of each key, for point reads to see; none:
+  // erased. A WriteBatch can't be looked up.
+  hash_map<string, std::optional<string>> pending;
 
   leveldb::Status Open(const path& file_path, bool readonly) {
     leveldb::Options options;
@@ -76,9 +85,15 @@ struct LevelDbWrapper {
     ptr = nullptr;
   }
 
-  LevelDbCursor* CreateCursor() { return new LevelDbCursor(ptr); }
+  LevelDbCursor* CreateCursor() const { return new LevelDbCursor(ptr); }
 
-  bool Fetch(const string& key, string* value) {
+  bool Fetch(const string& key, string* value) const {
+    auto it = pending.find(key);
+    if (it != pending.end()) {
+      if (it->second)
+        *value = *it->second;
+      return it->second.has_value();
+    }
     auto status = ptr->Get(leveldb::ReadOptions(), key, value);
     return status.ok();
   }
@@ -86,6 +101,7 @@ struct LevelDbWrapper {
   bool Update(const string& key, const string& value, bool write_batch) {
     if (write_batch) {
       batch.Put(key, value);
+      pending[key] = value;
       return true;
     }
     auto status = ptr->Put(leveldb::WriteOptions(), key, value);
@@ -95,13 +111,17 @@ struct LevelDbWrapper {
   bool Erase(const string& key, bool write_batch) {
     if (write_batch) {
       batch.Delete(key);
+      pending[key] = std::nullopt;
       return true;
     }
     auto status = ptr->Delete(leveldb::WriteOptions(), key);
     return status.ok();
   }
 
-  void ClearBatch() { batch.Clear(); }
+  void ClearBatch() {
+    batch.Clear();
+    pending.clear();
+  }
 
   bool CommitBatch() {
     auto status = ptr->Write(leveldb::WriteOptions(), &batch);
@@ -111,7 +131,7 @@ struct LevelDbWrapper {
 
 // LevelDbAccessor members
 
-LevelDbAccessor::LevelDbAccessor() {}
+LevelDbAccessor::LevelDbAccessor() = default;
 
 LevelDbAccessor::LevelDbAccessor(LevelDbCursor* cursor, const string& prefix)
     : DbAccessor(prefix),
@@ -147,6 +167,10 @@ bool LevelDbAccessor::GetNextRecord(string* key, string* value) {
   return true;
 }
 
+bool LevelDbAccessor::failed() {
+  return cursor_->Failed();
+}
+
 bool LevelDbAccessor::exhausted() {
   return !cursor_->IsValid() || !MatchesPrefix(cursor_->GetKey());
 }
@@ -164,7 +188,7 @@ LevelDb::~LevelDb() {
 }
 
 void LevelDb::Initialize() {
-  db_.reset(new LevelDbWrapper);
+  db_ = std::make_unique<LevelDbWrapper>();
 }
 
 an<DbAccessor> LevelDb::QueryMetadata() {
@@ -346,6 +370,7 @@ bool LevelDb::BeginTransaction() {
     return false;
   db_->ClearBatch();
   in_transaction_ = true;
+  ++transaction_id_;
   return true;
 }
 
@@ -375,5 +400,15 @@ template <>
 RIME_DLL UserDbWrapper<LevelDb>::UserDbWrapper(const path& file_path,
                                                const string& db_name)
     : LevelDb(file_path, db_name, "userdb") {}
+
+template <>
+RIME_DLL string UserDbComponent<CachedLevelDb>::extension() const {
+  return ".userdb";
+}
+
+template <>
+RIME_DLL UserDbWrapper<CachedLevelDb>::UserDbWrapper(const path& file_path,
+                                                     const string& db_name)
+    : CachedLevelDb(file_path, db_name, "userdb") {}
 
 }  // namespace rime
